@@ -323,29 +323,37 @@
       };
     }
 
-    // 1. Fetch Today + Upcoming (next 21 days) from ESPN Scoreboard API across active leagues
+    // 1. Fetch Today + Upcoming from ESPN Scoreboard (default matchweek + today + next 7 days)
     async function fetchScoreboardUpcoming() {
       const now = new Date();
-      const start = new Date(now.getTime() - 86400000); // yesterday (for timezone safety)
-      const end = new Date(now.getTime() + 21 * 86400000); // +21 days
-      const range = `${fmtYYYYMMDD(start)}-${fmtYYYYMMDD(end)}`;
+      const todayStr = fmtYYYYMMDD(now);
+      const next7Str = fmtYYYYMMDD(new Date(now.getTime() + 7 * 86400000));
 
       const activeLeagues = Array.from(new Set([
         ...state.favorites.map(f => f.league).filter(Boolean),
         'uefa.champions', 'caf.champions'
       ]));
 
+      const urls = [];
+      activeLeagues.forEach(lg => {
+        urls.push(`https://site.api.espn.com/apis/site/v2/sports/soccer/${lg}/scoreboard`);
+        urls.push(`https://site.api.espn.com/apis/site/v2/sports/soccer/${lg}/scoreboard?dates=${todayStr}`);
+        urls.push(`https://site.api.espn.com/apis/site/v2/sports/soccer/${lg}/scoreboard?dates=${todayStr}-${next7Str}`);
+      });
+
       const results = [];
-      await Promise.allSettled(activeLeagues.map(async lg => {
+      await Promise.allSettled(urls.map(async url => {
         try {
-          const r = await fetch(`https://site.api.espn.com/apis/site/v2/sports/soccer/${lg}/scoreboard?dates=${range}`);
+          const r = await fetch(url);
           if (!r.ok) return;
           const d = await r.json();
           (d.events || []).forEach(ev => {
             const comp = ev.competitions?.[0];
             if (!comp) return;
             const teamIds = comp.competitors.map(c => String(c.team?.id || ''));
-            const teamNames = comp.competitors.map(c => (c.team?.displayName || '').toLowerCase());
+            const teamNames = comp.competitors.map(c =>
+              ((c.team?.displayName || '') + ' ' + (c.team?.shortDisplayName || '')).toLowerCase()
+            );
             const matchedFavs = state.favorites.filter(f =>
               (f.espnId && teamIds.includes(String(f.espnId))) ||
               teamNames.some(nm => nm.includes(f.enName.toLowerCase()))
@@ -360,18 +368,30 @@
       return results;
     }
 
-    // 2. Fetch Past matches from Team Schedule API
+    // 2. Fetch Team Fixtures (upcoming + nextEvent) AND Past results
     async function fetchPastForTeam(team) {
       await resolveTeam(team);
       if (!team.espnId) return [];
-      try {
-        const r = await fetch(`https://site.api.espn.com/apis/site/v2/sports/soccer/all/teams/${team.espnId}/schedule`);
-        if (!r.ok) return [];
-        const d = await r.json();
-        return (d.events || []).map(ev => parseEspnEvent(ev, [team])).filter(Boolean);
-      } catch {
-        return [];
-      }
+      const lg = team.league || 'all';
+      const urls = [
+        `https://site.api.espn.com/apis/site/v2/sports/soccer/${lg}/teams/${team.espnId}/schedule?fixture=true`,
+        `https://site.api.espn.com/apis/site/v2/sports/soccer/${lg}/teams/${team.espnId}`,
+        `https://site.api.espn.com/apis/site/v2/sports/soccer/all/teams/${team.espnId}/schedule`
+      ];
+      const out = [];
+      await Promise.allSettled(urls.map(async url => {
+        try {
+          const r = await fetch(url);
+          if (!r.ok) return;
+          const d = await r.json();
+          const evs = d.events || d.team?.nextEvent || [];
+          evs.forEach(ev => {
+            const parsed = parseEspnEvent(ev, [team]);
+            if (parsed) out.push(parsed);
+          });
+        } catch {}
+      }));
+      return out;
     }
 
     async function loadMatches(manual = false) {
