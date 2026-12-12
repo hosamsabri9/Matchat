@@ -1,0 +1,19 @@
+{
+  "sites": [
+    {
+      "name": "Yalla Shoot",
+      "url": "https://www.yalla-shoot.io",
+      "enabled": true
+    },
+    {
+      "name": "Kora Live",
+      "url": "https://www.kora-live.tv",
+      "enabled": true
+    },
+    {
+      "name": "Yalla Live",
+      "url": "https://www.yalla-live.io",
+      "enabled": true
+    }
+  ]
+}
