@@ -1,18 +1,53 @@
 {
   "sites": [
     {
-      "name": "Yalla Shoot",
+      "name": "Yalla Shoot (يلا شوت)",
       "url": "https://www.yalla-shoot.io",
       "enabled": true
     },
     {
-      "name": "Kora Live",
+      "name": "Yalla Shoot Live",
+      "url": "https://www.yallashoot-live.com",
+      "enabled": true
+    },
+    {
+      "name": "Kora Live (كورة لايف)",
       "url": "https://www.kora-live.tv",
       "enabled": true
     },
     {
-      "name": "Yalla Live",
+      "name": "Yalla Live (يلا لايف)",
       "url": "https://www.yalla-live.io",
+      "enabled": true
+    },
+    {
+      "name": "Kora Star (كورة ستار)",
+      "url": "https://www.kora-star.tv",
+      "enabled": true
+    },
+    {
+      "name": "LiveHD7 (لايف اتش دي 7)",
+      "url": "https://www.livehd7.cc",
+      "enabled": true
+    },
+    {
+      "name": "BeinMatch (بين ماتش)",
+      "url": "https://www.beinmatch.tv",
+      "enabled": true
+    },
+    {
+      "name": "Kora Online (كورة أونلاين)",
+      "url": "https://www.kora-online.tv",
+      "enabled": true
+    },
+    {
+      "name": "Al Ostoura Live (الأسطورة لايف)",
+      "url": "https://www.live-ostora.com",
+      "enabled": true
+    },
+    {
+      "name": "365 Kora (365 كورة)",
+      "url": "https://www.365kora.com",
       "enabled": true
     }
   ]
