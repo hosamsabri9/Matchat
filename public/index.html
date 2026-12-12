@@ -154,9 +154,16 @@
           اضغط على أي مباراة للبحث التلقائي عن أفضل سيرفر بث مباشر
         </div>
       </div>
-      <div style="display:flex;gap:8px;margin-bottom:12px;">
+      <div style="display:flex;gap:8px;margin-bottom:10px;">
         <button class="btn btn-primary btn-sm" style="flex:1;" onclick="switchToNextBest()">التبديل للسيرفر التالي الأفضل</button>
         <button class="btn btn-secondary btn-sm" onclick="retryDiscovery()">إعادة البحث</button>
+      </div>
+      <div class="card" style="padding:10px;margin-bottom:12px;">
+        <div class="muted" style="margin-bottom:6px;">تشغيل رابط قناة مباشر (m3u8 أو رابط بث) جوه التطبيق:</div>
+        <div style="display:flex;gap:8px;">
+          <input id="customStreamUrl" class="input" placeholder="الصق رابط البث هنا (https://...m3u8)" />
+          <button class="btn btn-primary btn-sm" onclick="playCustomStream()">تشغيل</button>
+        </div>
       </div>
       <div class="card">
         <div class="section-head" style="margin-top:0;">
@@ -543,7 +550,8 @@
       if (hls) { hls.destroy(); hls = null; }
       frame.src = '';
 
-      if (s.type === 'hls') {
+      const isHls = s.type === 'hls' || /\.m3u8(\?|$)/i.test(s.url);
+      if (isHls) {
         frame.classList.add('hidden');
         video.classList.remove('hidden');
         if (window.Hls && Hls.isSupported()) {
@@ -551,17 +559,37 @@
           hls.loadSource(s.url);
           hls.attachMedia(video);
           hls.on(Hls.Events.MANIFEST_PARSED, () => video.play().catch(()=>{}));
-          hls.on(Hls.Events.ERROR, (_, data) => { if (data.fatal) switchToNextBest(); });
+          hls.on(Hls.Events.ERROR, (_, data) => { if (data.fatal && state.servers.length > 1) switchToNextBest(); });
         } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
           video.src = s.url; video.play().catch(()=>{});
         }
-        video.onerror = () => switchToNextBest();
+        video.onerror = () => { if (state.servers.length > 1) switchToNextBest(); };
       } else {
         video.classList.add('hidden');
         frame.classList.remove('hidden');
         frame.src = s.url;
       }
       toast(`تم تشغيل: ${s.name}`);
+    }
+
+    function playCustomStream() {
+      const inp = document.getElementById('customStreamUrl');
+      const rawUrl = (inp.value || '').trim();
+      if (!rawUrl) {
+        toast('الصق رابط البث أولاً');
+        return;
+      }
+      const cleanUrl = /^https?:\/\//i.test(rawUrl) ? rawUrl : 'https://' + rawUrl;
+      const customItem = {
+        name: 'رابط قناة مباشر (مخصص)',
+        url: cleanUrl,
+        type: /\.m3u8(\?|$)/i.test(cleanUrl) ? 'hls' : 'embed',
+        status: 'تشغيل يدوي',
+        latency: 0
+      };
+      state.servers.unshift(customItem);
+      document.getElementById('serverCount').textContent = `${state.servers.length} سيرفر`;
+      playServer(0);
     }
 
     function switchToNextBest() {
