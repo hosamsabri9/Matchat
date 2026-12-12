@@ -1,175 +1,137 @@
 const express = require('express');
-const cheerio = require('cheerio');
-const cors = require('cors');
 const fs = require('fs');
 const path = require('path');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
+const SOURCES_FILE = path.join(__dirname, 'sources.json');
 
-app.use(cors());
 app.use(express.json());
 app.use(express.static(path.join(__dirname, 'public')));
 
-const SOURCES_FILE = path.join(__dirname, 'sources.json');
-
-function loadSites() {
-  try {
-    return JSON.parse(fs.readFileSync(SOURCES_FILE, 'utf8')).sites || [];
-  } catch {
-    return [];
-  }
+// Helper: normalize team names (remove accents, punctuation, lowercase)
+function norm(str = '') {
+  return String(str)
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\b(fc|cf|sc|ac|as|cd|ud|rc|rcd|real|club|de|la|el|al|sporting|athletic)\b/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
 }
 
-function saveSites(sites) {
-  fs.writeFileSync(SOURCES_FILE, JSON.stringify({ sites }, null, 2), 'utf8');
+function teamMatches(titleOrTeam, queryTeam) {
+  if (!titleOrTeam || !queryTeam) return false;
+  const a = norm(titleOrTeam);
+  const b = norm(queryTeam);
+  if (!a || !b) return false;
+  if (a.includes(b) || b.includes(a)) return true;
+  const words = b.split(' ').filter(w => w.length >= 3);
+  return words.some(w => a.includes(w));
 }
 
-const HEADERS = {
-  'User-Agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1',
-  'Accept-Language': 'ar,en-US;q=0.9,en;q=0.8'
-};
-
-async function fetchWithTimeout(url, options = {}, ms = 6000) {
+// Fetch JSON with timeout
+async function fetchJson(url, timeoutMs = 6000) {
   const controller = new AbortController();
-  const id = setTimeout(() => controller.abort(), ms);
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const res = await fetch(url, { ...options, signal: controller.signal, headers: { ...HEADERS, ...(options.headers || {}) } });
-    clearTimeout(id);
-    return res;
-  } catch (e) {
-    clearTimeout(id);
-    throw e;
+    const res = await fetch(url, {
+      signal: controller.signal,
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15',
+        'Accept': 'application/json'
+      }
+    });
+    if (!res.ok) return null;
+    return await res.json();
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
   }
 }
 
-// Extract iframes and m3u8 links from a match page
-async function extractStreamsFromPage(pageUrl, siteName) {
-  const found = [];
-  const start = Date.now();
-  try {
-    const res = await fetchWithTimeout(pageUrl, {}, 6500);
-    if (!res.ok) return found;
-    const html = await res.text();
-    const latency = Date.now() - start;
-    const $ = cheerio.load(html);
-
-    // 1. Direct m3u8 links in HTML/scripts
-    const m3u8Matches = html.match(/https?:\/\/[^\s"'<>]+\.m3u8[^\s"'<>]*/gi) || [];
-    [...new Set(m3u8Matches)].forEach((u, idx) => {
-      found.push({
-        id: `${siteName}-hls-${idx}-${Date.now()}`,
-        name: `${siteName} — سيرفر مباشر HLS #${idx + 1}`,
-        url: u,
-        type: 'hls',
-        latency,
-        score: Math.max(20, 100 - Math.round(latency / 30)) + 15,
-        status: 'يعمل (HLS مباشر)',
-        available: true
-      });
-    });
-
-    // 2. Embedded iframes
-    $('iframe').each((idx, el) => {
-      let src = $(el).attr('src') || $(el).attr('data-src') || '';
-      if (!src || src.includes('google') || src.includes('facebook') || src.includes('ads')) return;
-      if (src.startsWith('//')) src = 'https:' + src;
-      else if (src.startsWith('/')) {
-        try { src = new URL(src, pageUrl).href; } catch {}
-      }
-      if (src.startsWith('http')) {
-        found.push({
-          id: `${siteName}-iframe-${idx}-${Date.now()}`,
-          name: `${siteName} — سيرفر بث #${idx + 1}`,
-          url: src,
-          type: 'iframe',
-          latency,
-          score: Math.max(15, 95 - Math.round(latency / 30)),
-          status: 'متاح (مشغل مدمج)',
-          available: true
-        });
-      }
-    });
-  } catch {}
-  return found;
-}
-
-// Search a streaming site homepage for a match link
-async function scrapeSiteForMatch(site, keywords) {
-  const streams = [];
-  try {
-    const res = await fetchWithTimeout(site.url, {}, 6000);
-    if (!res.ok) return streams;
-    const html = await res.text();
-    const $ = cheerio.load(html);
-
-    const candidateLinks = new Set();
-    $('a').each((_, el) => {
-      const text = ($(el).text() || '').toLowerCase();
-      const href = $(el).attr('href') || '';
-      if (!href || href === '#') return;
-      const matched = keywords.some(k => k && text.includes(k));
-      if (matched) {
-        try {
-          candidateLinks.add(new URL(href, site.url).href);
-        } catch {}
-      }
-    });
-
-    const linksArr = Array.from(candidateLinks).slice(0, 2);
-    for (const link of linksArr) {
-      const extracted = await extractStreamsFromPage(link, site.name);
-      streams.push(...extracted);
-    }
-  } catch {}
-  return streams;
-}
-
-// API: Get configured sites
+// Get/Save sites (for Settings tab)
 app.get('/api/sites', (req, res) => {
-  res.json({ sites: loadSites() });
+  try {
+    const data = JSON.parse(fs.readFileSync(SOURCES_FILE, 'utf8'));
+    res.json(data);
+  } catch {
+    res.json({ sites: [] });
+  }
 });
 
-// API: Update configured sites
 app.post('/api/sites', (req, res) => {
-  if (!Array.isArray(req.body.sites)) return res.status(400).json({ error: 'Invalid sites' });
-  saveSites(req.body.sites);
-  res.json({ ok: true, sites: req.body.sites });
+  try {
+    const sites = Array.isArray(req.body?.sites) ? req.body.sites : [];
+    fs.writeFileSync(SOURCES_FILE, JSON.stringify({ sites }, null, 2), 'utf8');
+    res.json({ ok: true, sites });
+  } catch (e) {
+    res.status(500).json({ ok: false, error: e.message });
+  }
 });
 
-// API: Discover & rank live streams for a match
+// Stream discovery API (plays directly inside app iframe/player)
 app.get('/api/streams', async (req, res) => {
-  const home = (req.query.home || '').toLowerCase().trim();
-  const away = (req.query.away || '').toLowerCase().trim();
-  const arHome = (req.query.arHome || '').toLowerCase().trim();
-  const arAway = (req.query.arAway || '').toLowerCase().trim();
+  const home = (req.query.home || '').trim();
+  const away = (req.query.away || '').trim();
+  const streams = [];
 
-  const keywords = [home, away, arHome, arAway].filter(Boolean);
-  const sites = loadSites().filter(s => s.enabled);
+  const apiBases = ['https://streamed.su', 'https://streamed.pk'];
 
-  const results = await Promise.allSettled(sites.map(s => scrapeSiteForMatch(s, keywords)));
-  let allStreams = [];
-  results.forEach(r => {
-    if (r.status === 'fulfilled' && Array.isArray(r.value)) {
-      allStreams.push(...r.value);
+  for (const base of apiBases) {
+    const t0 = Date.now();
+    const matches = await fetchJson(`${base}/api/matches/football`, 7000);
+    if (!Array.isArray(matches) || matches.length === 0) continue;
+
+    // Find matching game by home/away team names
+    const found = matches.find(m => {
+      const title = m.title || '';
+      const hName = m.teams?.home?.name || '';
+      const aName = m.teams?.away?.name || '';
+      const hitHome = teamMatches(title, home) || teamMatches(hName, home) || teamMatches(aName, home);
+      const hitAway = teamMatches(title, away) || teamMatches(hName, away) || teamMatches(aName, away);
+      return (hitHome && hitAway) || (home && hitHome) || (away && hitAway);
+    });
+
+    if (found && Array.isArray(found.sources) && found.sources.length > 0) {
+      const sourcePromises = found.sources.slice(0, 6).map(async (src) => {
+        const st0 = Date.now();
+        const data = await fetchJson(`${base}/api/stream/${src.source}/${src.id}`, 6000);
+        const latency = Date.now() - st0;
+        if (!Array.isArray(data)) return [];
+        return data
+          .filter(item => item && item.embedUrl)
+          .map((item, idx) => ({
+            name: `${src.source.toUpperCase()} #${item.streamNo || idx + 1} ${item.hd ? '(HD)' : '(SD)'}`,
+            url: item.embedUrl,
+            type: 'embed',
+            status: item.language ? `شغال • ${item.language}` : 'شغال مباشر',
+            latency
+          }));
+      });
+
+      const resolved = await Promise.all(sourcePromises);
+      resolved.flat().forEach(s => streams.push(s));
+      if (streams.length > 0) break; // Got working streams from this mirror
     }
+  }
+
+  // Sort HD first, then lowest latency
+  streams.sort((a, b) => {
+    const hdA = a.name.includes('(HD)') ? 0 : 1;
+    const hdB = b.name.includes('(HD)') ? 0 : 1;
+    return hdA - hdB || a.latency - b.latency;
   });
 
-  // Deduplicate by URL and sort by score descending
-  const seen = new Set();
-  allStreams = allStreams.filter(s => {
-    if (seen.has(s.url)) return false;
-    seen.add(s.url);
-    return true;
-  }).sort((a, b) => b.score - a.score);
-
   res.json({
-    match: `${req.query.home || ''} vs ${req.query.away || ''}`,
-    count: allStreams.length,
-    streams: allStreams
+    match: `${home} vs ${away}`,
+    count: streams.length,
+    streams
   });
 });
 
 app.listen(PORT, () => {
-  console.log(`MATCHAT Server running on port ${PORT}`);
+  console.log(`MATCHAT server running on port ${PORT}`);
 });
