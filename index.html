@@ -63,7 +63,6 @@
     .btn-danger { background: rgba(239,68,68,0.16); color: #FCA5A5; border: 1px solid rgba(239,68,68,0.3); }
     .btn-sm { padding: 7px 11px; font-size: 12px; border-radius: 9px; }
 
-    /* Time Tabs (Today / Upcoming / Past) */
     .seg-tabs {
       display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px;
       background: var(--bg-card); padding: 5px; border-radius: 14px;
@@ -132,9 +131,7 @@
   <div id="toast" class="toast"></div>
 
   <main class="container">
-    <!-- HOME -->
     <section id="view-home" class="view active">
-      <!-- Time Filter Tabs -->
       <div class="seg-tabs">
         <button class="seg-btn active" data-time="today" onclick="setTimeTab('today')">مباريات اليوم</button>
         <button class="seg-btn" data-time="upcoming" onclick="setTimeTab('upcoming')">القادمة</button>
@@ -145,7 +142,6 @@
       <div id="matchesList"><div class="card muted">جاري جلب المباريات...</div></div>
     </section>
 
-    <!-- PLAYER -->
     <section id="view-player" class="view">
       <div class="section-head">
         <h2 id="playerTitle">البث المباشر</h2>
@@ -171,7 +167,6 @@
       </div>
     </section>
 
-    <!-- FAVORITES -->
     <section id="view-favorites" class="view">
       <div class="section-head"><h2>الفرق المفضلة</h2></div>
       <div id="favoritesList"></div>
@@ -185,7 +180,6 @@
       </div>
     </section>
 
-    <!-- SETTINGS (STREAMING SITES MANAGER) -->
     <section id="view-settings" class="view">
       <div class="section-head">
         <h2>مواقع البث</h2>
@@ -211,7 +205,13 @@
   </nav>
 
   <script>
-    if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(()=>{});
+    // Force clear old Service Worker & stale caches so updates appear immediately
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.getRegistrations().then(regs => regs.forEach(r => r.unregister())).catch(()=>{});
+    }
+    if ('caches' in window) {
+      caches.keys().then(keys => keys.forEach(k => caches.delete(k))).catch(()=>{});
+    }
 
     const TEAM_CATALOG = [
       { id: 'espn-86', espnId: '86', league: 'esp.1', name: 'ريال مدريد', enName: 'Real Madrid' },
@@ -276,6 +276,13 @@
       renderMatches();
     }
 
+    function fmtYYYYMMDD(d) {
+      const y = d.getFullYear();
+      const m = String(d.getMonth() + 1).padStart(2, '0');
+      const day = String(d.getDate()).padStart(2, '0');
+      return `${y}${m}${day}`;
+    }
+
     async function resolveTeam(team) {
       if (team.espnId) return team;
       for (const lg of [team.league, ...LEAGUES]) {
@@ -295,50 +302,91 @@
       return team;
     }
 
-    function parseEspnEvents(events, team) {
-      return (events || []).map(ev => {
-        const comp = ev.competitions?.[0];
-        if (!comp) return null;
-        const home = comp.competitors.find(c => c.homeAway === 'home') || comp.competitors[0];
-        const away = comp.competitors.find(c => c.homeAway === 'away') || comp.competitors[1];
-        return {
-          id: ev.id,
-          favIds: [team.id],
-          date: ev.date,
-          home: home.team?.shortDisplayName || home.team?.displayName,
-          away: away.team?.shortDisplayName || away.team?.displayName,
-          homeLogo: home.team?.logos?.[0]?.href || '',
-          awayLogo: away.team?.logos?.[0]?.href || '',
-          homeScore: home.score?.displayValue ?? '',
-          awayScore: away.score?.displayValue ?? '',
-          state: comp.status?.type?.state || 'pre',
-          detail: comp.status?.type?.shortDetail || '',
-          arHint: team.name
-        };
-      }).filter(Boolean);
+    function parseEspnEvent(ev, matchedFavs) {
+      const comp = ev.competitions?.[0];
+      if (!comp) return null;
+      const home = comp.competitors.find(c => c.homeAway === 'home') || comp.competitors[0];
+      const away = comp.competitors.find(c => c.homeAway === 'away') || comp.competitors[1];
+      return {
+        id: ev.id,
+        favIds: matchedFavs.map(f => f.id),
+        date: ev.date,
+        home: home.team?.shortDisplayName || home.team?.displayName,
+        away: away.team?.shortDisplayName || away.team?.displayName,
+        homeLogo: home.team?.logo || home.team?.logos?.[0]?.href || '',
+        awayLogo: away.team?.logo || away.team?.logos?.[0]?.href || '',
+        homeScore: home.score?.displayValue ?? home.score ?? '',
+        awayScore: away.score?.displayValue ?? away.score ?? '',
+        state: comp.status?.type?.state || 'pre',
+        detail: comp.status?.type?.shortDetail || '',
+        arHint: matchedFavs[0]?.name || ''
+      };
     }
 
-    async function fetchMatchesForTeam(team) {
+    // 1. Fetch Today + Upcoming (next 21 days) from ESPN Scoreboard API across active leagues
+    async function fetchScoreboardUpcoming() {
+      const now = new Date();
+      const start = new Date(now.getTime() - 86400000); // yesterday (for timezone safety)
+      const end = new Date(now.getTime() + 21 * 86400000); // +21 days
+      const range = `${fmtYYYYMMDD(start)}-${fmtYYYYMMDD(end)}`;
+
+      const activeLeagues = Array.from(new Set([
+        ...state.favorites.map(f => f.league).filter(Boolean),
+        'uefa.champions', 'caf.champions'
+      ]));
+
+      const results = [];
+      await Promise.allSettled(activeLeagues.map(async lg => {
+        try {
+          const r = await fetch(`https://site.api.espn.com/apis/site/v2/sports/soccer/${lg}/scoreboard?dates=${range}`);
+          if (!r.ok) return;
+          const d = await r.json();
+          (d.events || []).forEach(ev => {
+            const comp = ev.competitions?.[0];
+            if (!comp) return;
+            const teamIds = comp.competitors.map(c => String(c.team?.id || ''));
+            const teamNames = comp.competitors.map(c => (c.team?.displayName || '').toLowerCase());
+            const matchedFavs = state.favorites.filter(f =>
+              (f.espnId && teamIds.includes(String(f.espnId))) ||
+              teamNames.some(nm => nm.includes(f.enName.toLowerCase()))
+            );
+            if (matchedFavs.length > 0) {
+              const parsed = parseEspnEvent(ev, matchedFavs);
+              if (parsed) results.push(parsed);
+            }
+          });
+        } catch {}
+      }));
+      return results;
+    }
+
+    // 2. Fetch Past matches from Team Schedule API
+    async function fetchPastForTeam(team) {
       await resolveTeam(team);
       if (!team.espnId) return [];
-      const base = `https://site.api.espn.com/apis/site/v2/sports/soccer/all/teams/${team.espnId}/schedule`;
-      // Fetch BOTH fixtures (upcoming + today/live) AND results (past)
-      const [fixRes, pastRes] = await Promise.allSettled([
-        fetch(`${base}?fixture=true`).then(r => r.ok ? r.json() : null),
-        fetch(base).then(r => r.ok ? r.json() : null)
-      ]);
-      const fixtures = fixRes.status === 'fulfilled' && fixRes.value ? parseEspnEvents(fixRes.value.events, team) : [];
-      const past = pastRes.status === 'fulfilled' && pastRes.value ? parseEspnEvents(pastRes.value.events, team) : [];
-      return [...fixtures, ...past];
+      try {
+        const r = await fetch(`https://site.api.espn.com/apis/site/v2/sports/soccer/all/teams/${team.espnId}/schedule`);
+        if (!r.ok) return [];
+        const d = await r.json();
+        return (d.events || []).map(ev => parseEspnEvent(ev, [team])).filter(Boolean);
+      } catch {
+        return [];
+      }
     }
 
     async function loadMatches(manual = false) {
       renderChips();
       const box = document.getElementById('matchesList');
       box.innerHTML = `<div class="card muted">جاري جلب المباريات...</div>`;
-      const all = await Promise.all(state.favorites.map(fetchMatchesForTeam));
+
+      await Promise.all(state.favorites.map(resolveTeam));
+      const [upcomingList, ...pastLists] = await Promise.all([
+        fetchScoreboardUpcoming(),
+        ...state.favorites.map(fetchPastForTeam)
+      ]);
+
       const map = new Map();
-      all.flat().forEach(m => {
+      [...upcomingList, ...pastLists.flat()].forEach(m => {
         if (!map.has(m.id)) {
           map.set(m.id, m);
         } else {
@@ -346,6 +394,7 @@
           m.favIds.forEach(fid => { if (!existing.favIds.includes(fid)) existing.favIds.push(fid); });
         }
       });
+
       state.matches = Array.from(map.values());
       renderMatches();
       if (manual) toast('تم تحديث المباريات');
@@ -376,7 +425,7 @@
       } else if (state.timeTab === 'upcoming') {
         list = list.filter(m => m.state === 'pre')
                    .sort((a, b) => new Date(a.date) - new Date(b.date))
-                   .slice(0, 30);
+                   .slice(0, 35);
       } else if (state.timeTab === 'past') {
         list = list.filter(m => m.state === 'post')
                    .sort((a, b) => new Date(b.date) - new Date(a.date))
