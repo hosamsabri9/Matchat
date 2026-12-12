@@ -1,0 +1,625 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>MATCHAT | ماتشات</title>
+  <meta name="theme-color" content="#0A0E17" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="MATCHAT" />
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
+  <script src="https://cdn.jsdelivr.net/npm/hls.js@1.5.17/dist/hls.min.js"></script>
+  <style>
+    :root {
+      --bg: #0A0E17; --bg-card: #121826; --bg-elev: #1A2234;
+      --border: rgba(255,255,255,0.08); --primary: #10B981;
+      --primary-dim: rgba(16,185,129,0.16); --danger: #EF4444;
+      --text: #F8FAFC; --muted: #94A3B8; --radius: 16px;
+      --safe-top: env(safe-area-inset-top, 0px);
+      --safe-bottom: env(safe-area-inset-bottom, 0px);
+    }
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    body {
+      margin: 0; font-family: -apple-system, BlinkMacSystemFont, "SF Pro Arabic", "Segoe UI", sans-serif;
+      background: var(--bg); color: var(--text); min-height: 100vh;
+      padding-top: calc(var(--safe-top) + 66px);
+      padding-bottom: calc(var(--safe-bottom) + 84px);
+    }
+    .topbar {
+      position: fixed; top: 0; left: 0; right: 0; z-index: 50;
+      padding: calc(var(--safe-top) + 10px) 16px 12px;
+      background: rgba(10,14,23,0.92); backdrop-filter: blur(18px);
+      border-bottom: 1px solid var(--border);
+      display: flex; align-items: center; justify-content: space-between;
+    }
+    .brand { display: flex; align-items: center; gap: 10px; }
+    .brand-logo {
+      width: 38px; height: 38px; border-radius: 11px;
+      background: linear-gradient(135deg, #064E3B 0%, #0A192F 100%);
+      border: 1.5px solid #10B981;
+      display: flex; align-items: center; justify-content: center;
+      box-shadow: 0 2px 10px rgba(16,185,129,0.25);
+      flex-shrink: 0;
+    }
+    .brand-title { display: flex; flex-direction: column; line-height: 1.15; }
+    .brand-title strong { font-size: 16px; color: #fff; letter-spacing: 0.5px; }
+    .brand-title span { font-size: 11px; color: var(--primary); font-weight: 600; }
+    .container { max-width: 680px; margin: 0 auto; padding: 14px; }
+    .view { display: none; }
+    .view.active { display: block; }
+    .card { background: var(--bg-card); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px; margin-bottom: 12px; }
+    .section-head { display: flex; align-items: center; justify-content: space-between; margin: 4px 2px 10px; }
+    .section-head h2 { margin: 0; font-size: 15px; }
+    .muted { color: var(--muted); font-size: 12px; }
+    .btn {
+      border: none; border-radius: 12px; padding: 10px 14px; font-family: inherit;
+      font-size: 13px; font-weight: 600; cursor: pointer; display: inline-flex;
+      align-items: center; justify-content: center; gap: 6px;
+    }
+    .btn-primary { background: var(--primary); color: #052e16; }
+    .btn-secondary { background: var(--bg-elev); color: var(--text); border: 1px solid var(--border); }
+    .btn-danger { background: rgba(239,68,68,0.16); color: #FCA5A5; border: 1px solid rgba(239,68,68,0.3); }
+    .btn-sm { padding: 7px 11px; font-size: 12px; border-radius: 9px; }
+
+    /* Time Tabs (Today / Upcoming / Past) */
+    .seg-tabs {
+      display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px;
+      background: var(--bg-card); padding: 5px; border-radius: 14px;
+      border: 1px solid var(--border); margin-bottom: 12px;
+    }
+    .seg-btn {
+      border: none; background: transparent; color: var(--muted);
+      padding: 9px 6px; border-radius: 10px; font-family: inherit;
+      font-size: 13px; font-weight: 700; cursor: pointer; transition: 0.2s;
+    }
+    .seg-btn.active { background: var(--primary); color: #052e16; }
+
+    .chips { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 6px; margin-bottom: 10px; scrollbar-width: none; }
+    .chips::-webkit-scrollbar { display: none; }
+    .chip { white-space: nowrap; padding: 7px 12px; border-radius: 999px; background: var(--bg-card); border: 1px solid var(--border); color: var(--muted); font-size: 12px; font-weight: 600; cursor: pointer; }
+    .chip.active { background: var(--primary-dim); border-color: var(--primary); color: #6EE7B7; }
+
+    .match-card { background: var(--bg-card); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px; margin-bottom: 12px; }
+    .match-meta { display: flex; justify-content: space-between; align-items: center; font-size: 11px; color: var(--muted); margin-bottom: 10px; }
+    .badge { padding: 3px 9px; border-radius: 999px; font-size: 10px; font-weight: 700; }
+    .badge-live { background: rgba(239,68,68,0.22); color: #FCA5A5; }
+    .badge-upcoming { background: rgba(59,130,246,0.2); color: #93C5FD; }
+    .badge-ft { background: rgba(148,163,184,0.16); color: #CBD5E1; }
+    .match-teams { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 8px; text-align: center; margin-bottom: 12px; }
+    .team-col { display: flex; flex-direction: column; align-items: center; gap: 6px; }
+    .team-logo { width: 34px; height: 34px; object-fit: contain; }
+    .team-name { font-size: 13px; font-weight: 700; }
+    .score-box { background: var(--bg-elev); padding: 6px 12px; border-radius: 10px; font-size: 15px; font-weight: 800; min-width: 74px; }
+
+    .player-wrap { position: relative; width: 100%; aspect-ratio: 16/9; background: #000; border-radius: 14px; overflow: hidden; border: 1px solid var(--border); margin-bottom: 12px; }
+    video, iframe { width: 100%; height: 100%; border: none; background: #000; }
+    .hidden { display: none !important; }
+    .source-item { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 12px; border-radius: 12px; background: var(--bg-elev); border: 1px solid var(--border); margin-bottom: 8px; }
+    .source-item.active { border-color: var(--primary); background: rgba(16,185,129,0.09); }
+    .input { width: 100%; background: var(--bg-elev); color: var(--text); border: 1px solid var(--border); border-radius: 10px; padding: 9px 12px; font-family: inherit; font-size: 13px; }
+    .bottom-nav {
+      position: fixed; bottom: 0; left: 0; right: 0; z-index: 60;
+      background: rgba(10,14,23,0.95); backdrop-filter: blur(18px);
+      border-top: 1px solid var(--border);
+      padding: 8px 8px calc(var(--safe-bottom) + 8px);
+      display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px;
+    }
+    .nav-btn { background: none; border: none; color: var(--muted); font-family: inherit; font-size: 11px; font-weight: 600; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 6px; border-radius: 10px; cursor: pointer; }
+    .nav-btn.active { color: var(--primary); background: var(--primary-dim); }
+    .toast { position: fixed; top: calc(var(--safe-top) + 70px); left: 50%; transform: translateX(-50%); background: #1E293B; color: #fff; border: 1px solid var(--primary); padding: 10px 16px; border-radius: 12px; font-size: 13px; z-index: 100; display: none; }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-logo" aria-label="MATCHAT">
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+          <circle cx="12" cy="12" r="9.5" stroke="#10B981" stroke-width="2"/>
+          <polygon points="10,8.2 16.5,12 10,15.8" fill="#FFFFFF"/>
+          <circle cx="19" cy="5" r="2.5" fill="#EF4444"/>
+        </svg>
+      </div>
+      <div class="brand-title">
+        <strong>MATCHAT</strong>
+        <span>ماتشات • البث المباشر الذكي</span>
+      </div>
+    </div>
+    <button class="btn btn-secondary btn-sm" onclick="loadMatches(true)">تحديث</button>
+  </header>
+
+  <div id="toast" class="toast"></div>
+
+  <main class="container">
+    <!-- HOME -->
+    <section id="view-home" class="view active">
+      <!-- Time Filter Tabs -->
+      <div class="seg-tabs">
+        <button class="seg-btn active" data-time="today" onclick="setTimeTab('today')">مباريات اليوم</button>
+        <button class="seg-btn" data-time="upcoming" onclick="setTimeTab('upcoming')">القادمة</button>
+        <button class="seg-btn" data-time="past" onclick="setTimeTab('past')">الماضية</button>
+      </div>
+
+      <div id="favChips" class="chips"></div>
+      <div id="matchesList"><div class="card muted">جاري جلب المباريات...</div></div>
+    </section>
+
+    <!-- PLAYER -->
+    <section id="view-player" class="view">
+      <div class="section-head">
+        <h2 id="playerTitle">البث المباشر</h2>
+        <button class="btn btn-secondary btn-sm" onclick="switchTab('home')">رجوع</button>
+      </div>
+      <div class="player-wrap">
+        <video id="hlsVideo" class="hidden" playsinline webkit-playsinline controls></video>
+        <iframe id="embedFrame" class="hidden" allowfullscreen allow="autoplay; encrypted-media"></iframe>
+        <div id="playerPlaceholder" style="display:flex;align-items:center;justify-content:center;height:100%;color:#94A3B8;font-size:13px;padding:16px;text-align:center;">
+          اضغط على أي مباراة للبحث التلقائي عن أفضل سيرفر بث مباشر
+        </div>
+      </div>
+      <div style="display:flex;gap:8px;margin-bottom:12px;">
+        <button class="btn btn-primary btn-sm" style="flex:1;" onclick="switchToNextBest()">التبديل للسيرفر التالي الأفضل</button>
+        <button class="btn btn-secondary btn-sm" onclick="retryDiscovery()">إعادة البحث</button>
+      </div>
+      <div class="card">
+        <div class="section-head" style="margin-top:0;">
+          <h2>سيرفرات البث المتاحة</h2>
+          <span class="muted" id="serverCount">0 سيرفر</span>
+        </div>
+        <div id="serversList" class="muted">لا توجد سيرفرات محملة بعد.</div>
+      </div>
+    </section>
+
+    <!-- FAVORITES -->
+    <section id="view-favorites" class="view">
+      <div class="section-head"><h2>الفرق المفضلة</h2></div>
+      <div id="favoritesList"></div>
+      <div class="card">
+        <h3 style="margin:0 0 8px;font-size:14px;">إضافة فريق جديد (بالعربي أو الإنجليزي)</h3>
+        <div style="display:flex;gap:8px;margin-bottom:10px;">
+          <input id="teamSearchInput" class="input" placeholder="مثال: ليفربول، الهلال، Arsenal، Milan" oninput="searchTeams()" />
+          <button class="btn btn-primary" onclick="searchTeams(true)">بحث</button>
+        </div>
+        <div id="searchResults"></div>
+      </div>
+    </section>
+
+    <!-- SETTINGS (STREAMING SITES MANAGER) -->
+    <section id="view-settings" class="view">
+      <div class="section-head">
+        <h2>مواقع البث</h2>
+        <span class="muted" id="sitesCount">0 موقع</span>
+      </div>
+      <div class="card">
+        <p class="muted" style="margin-top:0;">التطبيق بيدور تلقائياً في كل المواقع دي وقت المباراة. لو أي موقع غيّر رابطه عدّله أو أضف موقع جديد هنا:</p>
+        <div id="sitesList" style="margin-bottom:12px;"></div>
+        <div style="display:flex;flex-direction:column;gap:8px;">
+          <input id="newSiteName" class="input" placeholder="اسم الموقع (مثلاً: يلا شوت الجديد)" />
+          <input id="newSiteUrl" class="input" placeholder="رابط الموقع (مثلاً: https://...)" />
+          <button class="btn btn-primary" onclick="addSite()">إضافة موقع بث</button>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <nav class="bottom-nav">
+    <button class="nav-btn active" data-tab="home" onclick="switchTab('home')"><span>⚽</span><span>المباريات</span></button>
+    <button class="nav-btn" data-tab="player" onclick="switchTab('player')"><span>▶️</span><span>البث</span></button>
+    <button class="nav-btn" data-tab="favorites" onclick="switchTab('favorites')"><span>❤️</span><span>المفضلة</span></button>
+    <button class="nav-btn" data-tab="settings" onclick="switchTab('settings')"><span>⚙️</span><span>المواقع</span></button>
+  </nav>
+
+  <script>
+    if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(()=>{});
+
+    const TEAM_CATALOG = [
+      { id: 'espn-86', espnId: '86', league: 'esp.1', name: 'ريال مدريد', enName: 'Real Madrid' },
+      { id: 'espn-83', espnId: '83', league: 'esp.1', name: 'برشلونة', enName: 'Barcelona' },
+      { id: 'espn-360', espnId: '360', league: 'eng.1', name: 'مانشستر يونايتد', enName: 'Manchester United' },
+      { id: 'espn-382', espnId: '382', league: 'eng.1', name: 'مانشستر سيتي', enName: 'Manchester City' },
+      { id: 'espn-132', espnId: '132', league: 'ger.1', name: 'بايرن ميونخ', enName: 'Bayern Munich' },
+      { id: 'espn-ahly', espnId: null, league: 'egy.1', name: 'الأهلي المصري', enName: 'Al Ahly' },
+      { id: 'espn-364', espnId: '364', league: 'eng.1', name: 'ليفربول', enName: 'Liverpool' },
+      { id: 'espn-359', espnId: '359', league: 'eng.1', name: 'أرسنال', enName: 'Arsenal' },
+      { id: 'espn-363', espnId: '363', league: 'eng.1', name: 'تشيلسي', enName: 'Chelsea' },
+      { id: 'espn-367', espnId: '367', league: 'eng.1', name: 'توتنهام', enName: 'Tottenham Hotspur' },
+      { id: 'espn-106', espnId: '106', league: 'esp.1', name: 'أتلتيكو مدريد', enName: 'Atletico Madrid' },
+      { id: 'espn-160', espnId: '160', league: 'fra.1', name: 'باريس سان جيرمان', enName: 'Paris Saint-Germain' },
+      { id: 'espn-111', espnId: '111', league: 'ita.1', name: 'يوفنتوس', enName: 'Juventus' },
+      { id: 'espn-103', espnId: '103', league: 'ita.1', name: 'ميلان', enName: 'AC Milan' },
+      { id: 'espn-110', espnId: '110', league: 'ita.1', name: 'إنتر ميلان', enName: 'Inter Milan' },
+      { id: 'espn-114', espnId: '114', league: 'ita.1', name: 'نابولي', enName: 'Napoli' },
+      { id: 'espn-124', espnId: '124', league: 'ger.1', name: 'بوروسيا دورتموند', enName: 'Borussia Dortmund' },
+      { id: 'espn-hilal', espnId: null, league: 'ksa.1', name: 'الهلال السعودي', enName: 'Al Hilal' },
+      { id: 'espn-nassr', espnId: null, league: 'ksa.1', name: 'النصر السعودي', enName: 'Al Nassr' },
+      { id: 'espn-ittihad', espnId: null, league: 'ksa.1', name: 'الاتحاد السعودي', enName: 'Al Ittihad' },
+      { id: 'espn-ahli-ksa', espnId: null, league: 'ksa.1', name: 'الأهلي السعودي', enName: 'Al Ahli' },
+      { id: 'espn-zamalek', espnId: null, league: 'egy.1', name: 'الزمالك', enName: 'Zamalek' }
+    ];
+
+    const DEFAULT_FAVS = TEAM_CATALOG.slice(0, 6);
+    const LEAGUES = ['esp.1','eng.1','ger.1','ita.1','fra.1','uefa.champions','ksa.1','egy.1','caf.champions'];
+
+    let state = {
+      favorites: JSON.parse(localStorage.getItem('matchat_v4_favs') || 'null') || DEFAULT_FAVS,
+      activeFilter: 'all',
+      timeTab: 'today',
+      matches: [],
+      currentMatch: null,
+      servers: [],
+      activeServerIdx: -1,
+      sites: []
+    };
+    let hls = null;
+
+    function saveFavs() {
+      localStorage.setItem('matchat_v4_favs', JSON.stringify(state.favorites));
+    }
+
+    function toast(msg) {
+      const t = document.getElementById('toast');
+      t.textContent = msg; t.style.display = 'block';
+      setTimeout(() => t.style.display = 'none', 2800);
+    }
+
+    function switchTab(tab) {
+      document.querySelectorAll('.view').forEach(v => v.classList.remove('active'));
+      document.querySelectorAll('.nav-btn').forEach(b => b.classList.remove('active'));
+      document.getElementById('view-' + tab).classList.add('active');
+      document.querySelector(`.nav-btn[data-tab="${tab}"]`).classList.add('active');
+    }
+
+    function setTimeTab(tab) {
+      state.timeTab = tab;
+      document.querySelectorAll('.seg-btn').forEach(b => b.classList.toggle('active', b.dataset.time === tab));
+      renderMatches();
+    }
+
+    async function resolveTeam(team) {
+      if (team.espnId) return team;
+      for (const lg of [team.league, ...LEAGUES]) {
+        try {
+          const r = await fetch(`https://site.api.espn.com/apis/site/v2/sports/soccer/${lg}/teams`);
+          if (!r.ok) continue;
+          const d = await r.json();
+          const list = d.sports?.[0]?.leagues?.[0]?.teams || [];
+          const found = list.find(x => (x.team?.displayName || '').toLowerCase().includes(team.enName.toLowerCase()));
+          if (found?.team?.id) {
+            team.espnId = found.team.id; team.league = lg;
+            saveFavs();
+            return team;
+          }
+        } catch {}
+      }
+      return team;
+    }
+
+    function parseEspnEvents(events, team) {
+      return (events || []).map(ev => {
+        const comp = ev.competitions?.[0];
+        if (!comp) return null;
+        const home = comp.competitors.find(c => c.homeAway === 'home') || comp.competitors[0];
+        const away = comp.competitors.find(c => c.homeAway === 'away') || comp.competitors[1];
+        return {
+          id: ev.id,
+          favIds: [team.id],
+          date: ev.date,
+          home: home.team?.shortDisplayName || home.team?.displayName,
+          away: away.team?.shortDisplayName || away.team?.displayName,
+          homeLogo: home.team?.logos?.[0]?.href || '',
+          awayLogo: away.team?.logos?.[0]?.href || '',
+          homeScore: home.score?.displayValue ?? '',
+          awayScore: away.score?.displayValue ?? '',
+          state: comp.status?.type?.state || 'pre',
+          detail: comp.status?.type?.shortDetail || '',
+          arHint: team.name
+        };
+      }).filter(Boolean);
+    }
+
+    async function fetchMatchesForTeam(team) {
+      await resolveTeam(team);
+      if (!team.espnId) return [];
+      const base = `https://site.api.espn.com/apis/site/v2/sports/soccer/all/teams/${team.espnId}/schedule`;
+      // Fetch BOTH fixtures (upcoming + today/live) AND results (past)
+      const [fixRes, pastRes] = await Promise.allSettled([
+        fetch(`${base}?fixture=true`).then(r => r.ok ? r.json() : null),
+        fetch(base).then(r => r.ok ? r.json() : null)
+      ]);
+      const fixtures = fixRes.status === 'fulfilled' && fixRes.value ? parseEspnEvents(fixRes.value.events, team) : [];
+      const past = pastRes.status === 'fulfilled' && pastRes.value ? parseEspnEvents(pastRes.value.events, team) : [];
+      return [...fixtures, ...past];
+    }
+
+    async function loadMatches(manual = false) {
+      renderChips();
+      const box = document.getElementById('matchesList');
+      box.innerHTML = `<div class="card muted">جاري جلب المباريات...</div>`;
+      const all = await Promise.all(state.favorites.map(fetchMatchesForTeam));
+      const map = new Map();
+      all.flat().forEach(m => {
+        if (!map.has(m.id)) {
+          map.set(m.id, m);
+        } else {
+          const existing = map.get(m.id);
+          m.favIds.forEach(fid => { if (!existing.favIds.includes(fid)) existing.favIds.push(fid); });
+        }
+      });
+      state.matches = Array.from(map.values());
+      renderMatches();
+      if (manual) toast('تم تحديث المباريات');
+    }
+
+    function renderChips() {
+      document.getElementById('favChips').innerHTML =
+        `<button class="chip ${state.activeFilter==='all'?'active':''}" onclick="state.activeFilter='all';renderChips();renderMatches()">الكل</button>` +
+        state.favorites.map(t => `<button class="chip ${state.activeFilter===t.id?'active':''}" onclick="state.activeFilter='${t.id}';renderChips();renderMatches()">${t.name}</button>`).join('');
+    }
+
+    function isSameDay(d1, d2) {
+      return d1.getFullYear() === d2.getFullYear() &&
+             d1.getMonth() === d2.getMonth() &&
+             d1.getDate() === d2.getDate();
+    }
+
+    function renderMatches() {
+      const box = document.getElementById('matchesList');
+      let list = state.activeFilter === 'all'
+        ? state.matches
+        : state.matches.filter(m => m.favIds.includes(state.activeFilter));
+
+      const now = new Date();
+      if (state.timeTab === 'today') {
+        list = list.filter(m => m.state === 'in' || isSameDay(new Date(m.date), now))
+                   .sort((a, b) => (a.state === 'in' ? -1 : 1) || new Date(a.date) - new Date(b.date));
+      } else if (state.timeTab === 'upcoming') {
+        list = list.filter(m => m.state === 'pre')
+                   .sort((a, b) => new Date(a.date) - new Date(b.date))
+                   .slice(0, 30);
+      } else if (state.timeTab === 'past') {
+        list = list.filter(m => m.state === 'post')
+                   .sort((a, b) => new Date(b.date) - new Date(a.date))
+                   .slice(0, 25);
+      }
+
+      if (!list.length) {
+        const emptyMsg = state.timeTab === 'today'
+          ? 'لا توجد مباريات اليوم لفرقك المفضلة — اضغط على «القادمة» لمشاهدة جدول المباريات القادمة.'
+          : 'لا توجد مباريات في هذا القسم حالياً.';
+        box.innerHTML = `<div class="card muted" style="text-align:center;padding:22px;">${emptyMsg}</div>`;
+        return;
+      }
+
+      box.innerHTML = list.map(m => {
+        const dt = new Date(m.date);
+        const time = dt.toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' });
+        const day = dt.toLocaleDateString('ar-EG', { weekday: 'short', day: 'numeric', month: 'short' });
+        const badge = m.state==='in'
+          ? `<span class="badge badge-live">مباشر ●</span>`
+          : m.state==='post'
+          ? `<span class="badge badge-ft">انتهت</span>`
+          : `<span class="badge badge-upcoming">قادمة</span>`;
+        const center = m.state==='pre' ? time : `${m.homeScore} - ${m.awayScore}`;
+        return `
+          <div class="match-card">
+            <div class="match-meta"><span>${day} • ${time}</span>${badge}</div>
+            <div class="match-teams">
+              <div class="team-col">${m.homeLogo?`<img class="team-logo" src="${m.homeLogo}">`:''}<div class="team-name">${m.home}</div></div>
+              <div class="score-box">${center}</div>
+              <div class="team-col">${m.awayLogo?`<img class="team-logo" src="${m.awayLogo}">`:''}<div class="team-name">${m.away}</div></div>
+            </div>
+            <button class="btn btn-primary" style="width:100%;" onclick='watchMatch(${JSON.stringify(m).replace(/'/g,"")})'>▶️ مشاهدة البث المباشر الآن</button>
+          </div>
+        `;
+      }).join('');
+    }
+
+    async function watchMatch(m) {
+      state.currentMatch = m;
+      document.getElementById('playerTitle').textContent = `${m.home} ضد ${m.away}`;
+      switchTab('player');
+      await retryDiscovery();
+    }
+
+    async function retryDiscovery() {
+      if (!state.currentMatch) return;
+      const m = state.currentMatch;
+      document.getElementById('playerPlaceholder').classList.remove('hidden');
+      document.getElementById('playerPlaceholder').textContent = 'جاري البحث في مواقع البث وفحص أسرع سيرفر شغال...';
+      document.getElementById('hlsVideo').classList.add('hidden');
+      document.getElementById('embedFrame').classList.add('hidden');
+
+      try {
+        const q = new URLSearchParams({ home: m.home, away: m.away, arHome: m.arHint || '' });
+        const r = await fetch(`/api/streams?${q.toString()}`);
+        const d = await r.json();
+        state.servers = d.streams || [];
+        document.getElementById('serverCount').textContent = `${state.servers.length} سيرفر`;
+        renderServers();
+        if (state.servers.length > 0) {
+          playServer(0);
+        } else {
+          document.getElementById('playerPlaceholder').textContent = 'لم يتم العثور على بث مباشر شغال حالياً (تأكد أن المباراة بدأت أو حدّث روابط المواقع من تبويب «المواقع»).';
+        }
+      } catch {
+        document.getElementById('playerPlaceholder').textContent = 'تعذر الاتصال بالسيرفر الخلفي.';
+      }
+    }
+
+    function renderServers() {
+      const box = document.getElementById('serversList');
+      if (!state.servers.length) { box.innerHTML = `<div class="muted">لا توجد سيرفرات متاحة حالياً.</div>`; return; }
+      box.innerHTML = state.servers.map((s, i) => `
+        <div class="source-item ${i===state.activeServerIdx?'active':''}">
+          <div>
+            <strong style="font-size:13px;">${s.name}</strong>
+            <div class="muted">${s.status} • الاستجابة: ${s.latency}ms</div>
+          </div>
+          <button class="btn btn-secondary btn-sm" onclick="playServer(${i})">${i===state.activeServerIdx?'يعمل':'تشغيل'}</button>
+        </div>
+      `).join('');
+    }
+
+    function playServer(idx) {
+      const s = state.servers[idx];
+      if (!s) return;
+      state.activeServerIdx = idx;
+      renderServers();
+      const video = document.getElementById('hlsVideo');
+      const frame = document.getElementById('embedFrame');
+      const ph = document.getElementById('playerPlaceholder');
+      ph.classList.add('hidden');
+
+      if (hls) { hls.destroy(); hls = null; }
+      frame.src = '';
+
+      if (s.type === 'hls') {
+        frame.classList.add('hidden');
+        video.classList.remove('hidden');
+        if (window.Hls && Hls.isSupported()) {
+          hls = new Hls();
+          hls.loadSource(s.url);
+          hls.attachMedia(video);
+          hls.on(Hls.Events.MANIFEST_PARSED, () => video.play().catch(()=>{}));
+          hls.on(Hls.Events.ERROR, (_, data) => { if (data.fatal) switchToNextBest(); });
+        } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
+          video.src = s.url; video.play().catch(()=>{});
+        }
+        video.onerror = () => switchToNextBest();
+      } else {
+        video.classList.add('hidden');
+        frame.classList.remove('hidden');
+        frame.src = s.url;
+      }
+      toast(`تم تشغيل: ${s.name}`);
+    }
+
+    function switchToNextBest() {
+      if (!state.servers.length) return;
+      const next = (state.activeServerIdx + 1) % state.servers.length;
+      playServer(next);
+    }
+
+    function renderFavs() {
+      document.getElementById('favoritesList').innerHTML = state.favorites.map(t => `
+        <div class="card" style="display:flex;justify-content:space-between;align-items:center;">
+          <div><strong>${t.name}</strong><div class="muted">${t.enName}</div></div>
+          <button class="btn btn-danger btn-sm" onclick="removeFav('${t.id}')">إزالة</button>
+        </div>
+      `).join('');
+    }
+
+    function removeFav(id) {
+      state.favorites = state.favorites.filter(x => x.id !== id);
+      saveFavs();
+      renderFavs();
+      loadMatches();
+      toast('تمت إزالة الفريق');
+    }
+
+    function addFavTeam(teamObj) {
+      if (state.favorites.some(f => f.id === teamObj.id || f.enName.toLowerCase() === teamObj.enName.toLowerCase())) {
+        toast('الفريق موجود بالفعل في المفضلة');
+        return;
+      }
+      state.favorites.push(teamObj);
+      saveFavs();
+      renderFavs();
+      loadMatches();
+      toast(`تمت إضافة ${teamObj.name}`);
+    }
+
+    async function searchTeams(deep = false) {
+      const q = document.getElementById('teamSearchInput').value.trim().toLowerCase();
+      const resBox = document.getElementById('searchResults');
+      if (!q) {
+        const suggestions = TEAM_CATALOG.filter(t => !state.favorites.some(f => f.id === t.id)).slice(0, 6);
+        resBox.innerHTML = suggestions.map(t => `
+          <div class="source-item">
+            <div><strong>${t.name}</strong><div class="muted">${t.enName}</div></div>
+            <button class="btn btn-primary btn-sm" onclick='addFavTeam(${JSON.stringify(t)})'>إضافة</button>
+          </div>
+        `).join('');
+        return;
+      }
+
+      const localMatches = TEAM_CATALOG.filter(t =>
+        t.name.toLowerCase().includes(q) || t.enName.toLowerCase().includes(q)
+      );
+
+      let results = [...localMatches];
+
+      if (deep || results.length === 0) {
+        resBox.innerHTML = `<div class="muted">جاري البحث في الدوريات العالمية...</div>`;
+        const seen = new Set(results.map(r => r.enName.toLowerCase()));
+        await Promise.allSettled(LEAGUES.map(async lg => {
+          try {
+            const r = await fetch(`https://site.api.espn.com/apis/site/v2/sports/soccer/${lg}/teams`);
+            if (!r.ok) return;
+            const d = await r.json();
+            (d.sports?.[0]?.leagues?.[0]?.teams || []).forEach(x => {
+              const nm = x.team?.displayName || '';
+              if (nm.toLowerCase().includes(q) && !seen.has(nm.toLowerCase())) {
+                seen.add(nm.toLowerCase());
+                results.push({
+                  id: `espn-${x.team.id}`,
+                  espnId: x.team.id,
+                  league: lg,
+                  name: nm,
+                  enName: nm
+                });
+              }
+            });
+          } catch {}
+        }));
+      }
+
+      resBox.innerHTML = results.slice(0, 8).map(t => `
+        <div class="source-item">
+          <div><strong>${t.name}</strong><div class="muted">${t.enName}</div></div>
+          <button class="btn btn-primary btn-sm" onclick='addFavTeam(${JSON.stringify(t).replace(/'/g,"")})'>إضافة</button>
+        </div>
+      `).join('') || `<div class="muted">لا توجد نتائج مطابقة.</div>`;
+    }
+
+    async function loadSites() {
+      try {
+        const r = await fetch('/api/sites');
+        const d = await r.json();
+        state.sites = d.sites || [];
+        renderSites();
+      } catch {}
+    }
+    function renderSites() {
+      document.getElementById('sitesCount').textContent = `${state.sites.length} موقع`;
+      document.getElementById('sitesList').innerHTML = state.sites.map((s, i) => `
+        <div class="source-item">
+          <div><strong style="font-size:13px;">${s.name}</strong><div class="muted">${s.url}</div></div>
+          <button class="btn btn-danger btn-sm" onclick="removeSite(${i})">حذف</button>
+        </div>
+      `).join('');
+    }
+    async function addSite() {
+      const name = document.getElementById('newSiteName').value.trim();
+      const url = document.getElementById('newSiteUrl').value.trim();
+      if (!name || !url) return;
+      state.sites.push({ name, url, enabled: true });
+      await fetch('/api/sites', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ sites: state.sites }) });
+      document.getElementById('newSiteName').value = '';
+      document.getElementById('newSiteUrl').value = '';
+      renderSites(); toast('تمت إضافة الموقع');
+    }
+    async function removeSite(i) {
+      state.sites.splice(i, 1);
+      await fetch('/api/sites', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ sites: state.sites }) });
+      renderSites();
+    }
+
+    renderFavs();
+    searchTeams();
+    loadSites();
+    loadMatches();
+  </script>
+</body>
+</html>
