@@ -159,9 +159,9 @@
         <button class="btn btn-secondary btn-sm" onclick="retryDiscovery()">إعادة البحث</button>
       </div>
       <div class="card" style="padding:10px;margin-bottom:12px;">
-        <div class="muted" style="margin-bottom:6px;">تشغيل رابط قناة مباشر (m3u8 أو رابط بث) جوه التطبيق:</div>
+        <div class="muted" style="margin-bottom:6px;">تشغيل رابط قناة مباشر (m3u8) أو رابط قائمة قنوات (m3u / raw gist):</div>
         <div style="display:flex;gap:8px;">
-          <input id="customStreamUrl" class="input" placeholder="الصق رابط البث هنا (https://...m3u8)" />
+          <input id="customStreamUrl" class="input" placeholder="الصق رابط قناة (.m3u8) أو قائمة (.m3u / raw)" />
           <button class="btn btn-primary btn-sm" onclick="playCustomStream()">تشغيل</button>
         </div>
       </div>
@@ -572,14 +572,73 @@
       toast(`تم تشغيل: ${s.name}`);
     }
 
-    function playCustomStream() {
+    function parseM3uText(text, sourceTitle = 'قائمة M3U') {
+      const lines = String(text || '').split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+      const channels = [];
+      let pendingName = '';
+
+      for (const line of lines) {
+        if (line.startsWith('#EXTINF:')) {
+          const commaIdx = line.lastIndexOf(',');
+          pendingName = commaIdx !== -1 ? line.slice(commaIdx + 1).trim() : 'قناة بث';
+          continue;
+        }
+        if (line.startsWith('#')) continue;
+        if (/^https?:\/\//i.test(line)) {
+          channels.push({
+            name: `${pendingName || 'قناة'} (${sourceTitle})`,
+            url: line,
+            type: /\.m3u8(\?|$)/i.test(line) ? 'hls' : 'embed',
+            status: 'من قائمة M3U',
+            latency: 0
+          });
+          pendingName = '';
+        }
+      }
+      return channels.slice(0, 80);
+    }
+
+    async function playCustomStream() {
       const inp = document.getElementById('customStreamUrl');
       const rawUrl = (inp.value || '').trim();
       if (!rawUrl) {
-        toast('الصق رابط البث أولاً');
+        toast('الصق رابط البث أو القائمة أولاً');
         return;
       }
-      const cleanUrl = /^https?:\/\//i.test(rawUrl) ? rawUrl : 'https://' + rawUrl;
+      let cleanUrl = /^https?:\/\//i.test(rawUrl) ? rawUrl : 'https://' + rawUrl;
+
+      // Convert GitHub Gist page URL to raw URL automatically if needed
+      const gistMatch = cleanUrl.match(/^https?:\/\/gist\.github\.com\/([^/]+)\/([a-zA-Z0-9]+)\/?$/);
+      if (gistMatch) {
+        cleanUrl = `https://gist.githubusercontent.com/${gistMatch[1]}/${gistMatch[2]}/raw`;
+      }
+
+      const looksLikePlaylist =
+        /\.m3u(\?|$)/i.test(cleanUrl) && !/\.m3u8(\?|$)/i.test(cleanUrl) ||
+        /gist\.githubusercontent\.com/i.test(cleanUrl) ||
+        /type=m3u\b/i.test(cleanUrl);
+
+      if (looksLikePlaylist) {
+        toast('جاري قراءة قنوات القائمة...');
+        try {
+          const r = await fetch(cleanUrl);
+          if (r.ok) {
+            const txt = await r.text();
+            if (txt.includes('#EXTM3U') || txt.includes('#EXTINF')) {
+              const parsed = parseM3uText(txt, 'M3U');
+              if (parsed.length > 0) {
+                state.servers = [...parsed, ...state.servers];
+                document.getElementById('serverCount').textContent = `${state.servers.length} سيرفر`;
+                renderServers();
+                playServer(0);
+                toast(`تم تحميل ${parsed.length} قناة من القائمة`);
+                return;
+              }
+            }
+          }
+        } catch {}
+      }
+
       const customItem = {
         name: 'رابط قناة مباشر (مخصص)',
         url: cleanUrl,
