@@ -154,9 +154,16 @@
           اضغط على أي مباراة للبحث التلقائي عن أفضل سيرفر بث مباشر
         </div>
       </div>
-      <div style="display:flex;gap:8px;margin-bottom:12px;">
+      <div style="display:flex;gap:8px;margin-bottom:10px;">
         <button class="btn btn-primary btn-sm" style="flex:1;" onclick="switchToNextBest()">التبديل للسيرفر التالي الأفضل</button>
         <button class="btn btn-secondary btn-sm" onclick="retryDiscovery()">إعادة البحث</button>
+      </div>
+      <div class="card" style="padding:10px;margin-bottom:12px;">
+        <div class="muted" style="margin-bottom:6px;">تشغيل رابط قناة مباشر (m3u8) أو رابط قائمة قنوات (m3u / raw gist):</div>
+        <div style="display:flex;gap:8px;">
+          <input id="customStreamUrl" class="input" placeholder="الصق رابط قناة (.m3u8) أو قائمة (.m3u / raw)" />
+          <button class="btn btn-primary btn-sm" onclick="playCustomStream()">تشغيل</button>
+        </div>
       </div>
       <div class="card">
         <div class="section-head" style="margin-top:0;">
@@ -323,29 +330,37 @@
       };
     }
 
-    // 1. Fetch Today + Upcoming (next 21 days) from ESPN Scoreboard API across active leagues
+    // 1. Fetch Today + Upcoming from ESPN Scoreboard (default matchweek + today + next 7 days)
     async function fetchScoreboardUpcoming() {
       const now = new Date();
-      const start = new Date(now.getTime() - 86400000); // yesterday (for timezone safety)
-      const end = new Date(now.getTime() + 21 * 86400000); // +21 days
-      const range = `${fmtYYYYMMDD(start)}-${fmtYYYYMMDD(end)}`;
+      const todayStr = fmtYYYYMMDD(now);
+      const next7Str = fmtYYYYMMDD(new Date(now.getTime() + 7 * 86400000));
 
       const activeLeagues = Array.from(new Set([
         ...state.favorites.map(f => f.league).filter(Boolean),
         'uefa.champions', 'caf.champions'
       ]));
 
+      const urls = [];
+      activeLeagues.forEach(lg => {
+        urls.push(`https://site.api.espn.com/apis/site/v2/sports/soccer/${lg}/scoreboard`);
+        urls.push(`https://site.api.espn.com/apis/site/v2/sports/soccer/${lg}/scoreboard?dates=${todayStr}`);
+        urls.push(`https://site.api.espn.com/apis/site/v2/sports/soccer/${lg}/scoreboard?dates=${todayStr}-${next7Str}`);
+      });
+
       const results = [];
-      await Promise.allSettled(activeLeagues.map(async lg => {
+      await Promise.allSettled(urls.map(async url => {
         try {
-          const r = await fetch(`https://site.api.espn.com/apis/site/v2/sports/soccer/${lg}/scoreboard?dates=${range}`);
+          const r = await fetch(url);
           if (!r.ok) return;
           const d = await r.json();
           (d.events || []).forEach(ev => {
             const comp = ev.competitions?.[0];
             if (!comp) return;
             const teamIds = comp.competitors.map(c => String(c.team?.id || ''));
-            const teamNames = comp.competitors.map(c => (c.team?.displayName || '').toLowerCase());
+            const teamNames = comp.competitors.map(c =>
+              ((c.team?.displayName || '') + ' ' + (c.team?.shortDisplayName || '')).toLowerCase()
+            );
             const matchedFavs = state.favorites.filter(f =>
               (f.espnId && teamIds.includes(String(f.espnId))) ||
               teamNames.some(nm => nm.includes(f.enName.toLowerCase()))
@@ -360,18 +375,30 @@
       return results;
     }
 
-    // 2. Fetch Past matches from Team Schedule API
+    // 2. Fetch Team Fixtures (upcoming + nextEvent) AND Past results
     async function fetchPastForTeam(team) {
       await resolveTeam(team);
       if (!team.espnId) return [];
-      try {
-        const r = await fetch(`https://site.api.espn.com/apis/site/v2/sports/soccer/all/teams/${team.espnId}/schedule`);
-        if (!r.ok) return [];
-        const d = await r.json();
-        return (d.events || []).map(ev => parseEspnEvent(ev, [team])).filter(Boolean);
-      } catch {
-        return [];
-      }
+      const lg = team.league || 'all';
+      const urls = [
+        `https://site.api.espn.com/apis/site/v2/sports/soccer/${lg}/teams/${team.espnId}/schedule?fixture=true`,
+        `https://site.api.espn.com/apis/site/v2/sports/soccer/${lg}/teams/${team.espnId}`,
+        `https://site.api.espn.com/apis/site/v2/sports/soccer/all/teams/${team.espnId}/schedule`
+      ];
+      const out = [];
+      await Promise.allSettled(urls.map(async url => {
+        try {
+          const r = await fetch(url);
+          if (!r.ok) return;
+          const d = await r.json();
+          const evs = d.events || d.team?.nextEvent || [];
+          evs.forEach(ev => {
+            const parsed = parseEspnEvent(ev, [team]);
+            if (parsed) out.push(parsed);
+          });
+        } catch {}
+      }));
+      return out;
     }
 
     async function loadMatches(manual = false) {
@@ -523,7 +550,8 @@
       if (hls) { hls.destroy(); hls = null; }
       frame.src = '';
 
-      if (s.type === 'hls') {
+      const isHls = s.type === 'hls' || /\.m3u8(\?|$)/i.test(s.url);
+      if (isHls) {
         frame.classList.add('hidden');
         video.classList.remove('hidden');
         if (window.Hls && Hls.isSupported()) {
@@ -531,17 +559,96 @@
           hls.loadSource(s.url);
           hls.attachMedia(video);
           hls.on(Hls.Events.MANIFEST_PARSED, () => video.play().catch(()=>{}));
-          hls.on(Hls.Events.ERROR, (_, data) => { if (data.fatal) switchToNextBest(); });
+          hls.on(Hls.Events.ERROR, (_, data) => { if (data.fatal && state.servers.length > 1) switchToNextBest(); });
         } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
           video.src = s.url; video.play().catch(()=>{});
         }
-        video.onerror = () => switchToNextBest();
+        video.onerror = () => { if (state.servers.length > 1) switchToNextBest(); };
       } else {
         video.classList.add('hidden');
         frame.classList.remove('hidden');
         frame.src = s.url;
       }
       toast(`تم تشغيل: ${s.name}`);
+    }
+
+    function parseM3uText(text, sourceTitle = 'قائمة M3U') {
+      const lines = String(text || '').split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+      const channels = [];
+      let pendingName = '';
+
+      for (const line of lines) {
+        if (line.startsWith('#EXTINF:')) {
+          const commaIdx = line.lastIndexOf(',');
+          pendingName = commaIdx !== -1 ? line.slice(commaIdx + 1).trim() : 'قناة بث';
+          continue;
+        }
+        if (line.startsWith('#')) continue;
+        if (/^https?:\/\//i.test(line)) {
+          channels.push({
+            name: `${pendingName || 'قناة'} (${sourceTitle})`,
+            url: line,
+            type: /\.m3u8(\?|$)/i.test(line) ? 'hls' : 'embed',
+            status: 'من قائمة M3U',
+            latency: 0
+          });
+          pendingName = '';
+        }
+      }
+      return channels.slice(0, 80);
+    }
+
+    async function playCustomStream() {
+      const inp = document.getElementById('customStreamUrl');
+      const rawUrl = (inp.value || '').trim();
+      if (!rawUrl) {
+        toast('الصق رابط البث أو القائمة أولاً');
+        return;
+      }
+      let cleanUrl = /^https?:\/\//i.test(rawUrl) ? rawUrl : 'https://' + rawUrl;
+
+      // Convert GitHub Gist page URL to raw URL automatically if needed
+      const gistMatch = cleanUrl.match(/^https?:\/\/gist\.github\.com\/([^/]+)\/([a-zA-Z0-9]+)\/?$/);
+      if (gistMatch) {
+        cleanUrl = `https://gist.githubusercontent.com/${gistMatch[1]}/${gistMatch[2]}/raw`;
+      }
+
+      const looksLikePlaylist =
+        /\.m3u(\?|$)/i.test(cleanUrl) && !/\.m3u8(\?|$)/i.test(cleanUrl) ||
+        /gist\.githubusercontent\.com/i.test(cleanUrl) ||
+        /type=m3u\b/i.test(cleanUrl);
+
+      if (looksLikePlaylist) {
+        toast('جاري قراءة قنوات القائمة...');
+        try {
+          const r = await fetch(cleanUrl);
+          if (r.ok) {
+            const txt = await r.text();
+            if (txt.includes('#EXTM3U') || txt.includes('#EXTINF')) {
+              const parsed = parseM3uText(txt, 'M3U');
+              if (parsed.length > 0) {
+                state.servers = [...parsed, ...state.servers];
+                document.getElementById('serverCount').textContent = `${state.servers.length} سيرفر`;
+                renderServers();
+                playServer(0);
+                toast(`تم تحميل ${parsed.length} قناة من القائمة`);
+                return;
+              }
+            }
+          }
+        } catch {}
+      }
+
+      const customItem = {
+        name: 'رابط قناة مباشر (مخصص)',
+        url: cleanUrl,
+        type: /\.m3u8(\?|$)/i.test(cleanUrl) ? 'hls' : 'embed',
+        status: 'تشغيل يدوي',
+        latency: 0
+      };
+      state.servers.unshift(customItem);
+      document.getElementById('serverCount').textContent = `${state.servers.length} سيرفر`;
+      playServer(0);
     }
 
     function switchToNextBest() {
