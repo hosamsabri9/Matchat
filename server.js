@@ -174,10 +174,9 @@ function extractStreamsFromPayload(payload, baseLatency = 120, baseUrl = ROCKY_B
   function walk(node, keyHint = '') {
     if (!node) return;
     if (typeof node === 'string') {
-      if (node.includes('.m3u8') || /embed|player|stream|watch|live/i.test(keyHint)) {
-        if (/^(\/|https?:\/\/|\/\/)/.test(node.trim())) {
-          addStream(node, keyHint || `${provider} Stream`, 'embed', true);
-        }
+      const candidate = toAbsUrl(node.trim(), baseUrl);
+      if (isDirectVideoStreamUrl(candidate)) {
+        addStream(candidate, keyHint || `${provider} HLS`, 'hls', true);
       }
       return;
     }
@@ -202,15 +201,30 @@ function extractStreamsFromPayload(payload, baseLatency = 120, baseUrl = ROCKY_B
   return found;
 }
 
+function isDirectVideoStreamUrl(absUrl = '') {
+  const u = String(absUrl || '').trim();
+  if (!/^https?:\/\//i.test(u)) return false;
+  if (/(app-store|play\.google|apps\.apple|kora\s*plus|كورة\s*بلس|download|banner|ads|adserver|doubleclick|googlesyndication|facebook\.com|twitter\.com|t\.me|telegram|whatsapp|popads|histats|googletagmanager|analytics)/i.test(u)) {
+    return false;
+  }
+  // Only accept real video/stream container URLs (.m3u8, .mp4, .m3u, or explicit stream playlist/manifest endpoints)
+  return /\.(m3u8|mp4|m3u)(\?|$)/i.test(u) || /(?:manifest\.m3u8|playlist\.m3u8|master\.m3u8)/i.test(u);
+}
+
+function isJunkPageOrAdUrl(absUrl, baseUrl = '') {
+  return !isDirectVideoStreamUrl(absUrl);
+}
+
 function extractStreamsFromHtml(html, baseLatency = 180, baseUrl = ROCKY_BASE, provider = 'Web Site') {
   if (!html) return [];
   const found = [];
   const seen = new Set();
 
   const patterns = [
-    /(?:iframe|embed|source|video)[^>]+(?:src|data-src)=["']([^"']+)["']/gi,
-    /["'](https?:\/\/[^"'\s]+(?:\.m3u8|embed|player|stream|watch|live)[^"'\s]*)["']/gi,
-    /["'](\/(?:embed|player|stream|watch|live)[^"'\s]*)["']/gi
+    // Direct HLS / MP4 video URLs anywhere in scripts, JSON, or attributes
+    /(https?:\/\/[^"'\\\s<>]+\.(?:m3u8|mp4)(?:\?[^"'\\\s<>]*)?)/gi,
+    // Video / source tags pointing directly to m3u8/mp4
+    /(?:video|source)[^>]+(?:src|data-src)=["']([^"']+\.(?:m3u8|mp4)(?:\?[^"']*)?)["']/gi
   ];
 
   let idx = 1;
@@ -219,20 +233,21 @@ function extractStreamsFromHtml(html, baseLatency = 180, baseUrl = ROCKY_BASE, p
     while ((m = re.exec(html)) !== null) {
       const abs = toAbsUrl(m[1], baseUrl);
       if (!abs || seen.has(abs)) continue;
-      if (/\.(css|js|png|jpg|jpeg|webp|svg|ico|woff2?)(\?|$)/i.test(abs)) continue;
+      if (!isDirectVideoStreamUrl(abs)) continue;
       seen.add(abs);
+      const isHls = /\.m3u8(\?|$)/i.test(abs);
       const stream = {
-        name: `${provider} Server #${idx++} (HD)`,
+        name: `${provider} ${isHls ? 'HLS' : 'MP4'} #${idx++} (HD)`,
         url: abs,
-        type: abs.includes('.m3u8') ? 'hls' : 'embed',
-        status: 'متاح للفحص',
+        type: 'hls',
+        status: 'فيديو مباشر',
         latency: baseLatency + idx * 15
       };
       stream.stabilityScore = scoreStream(stream);
       found.push(stream);
-      if (found.length >= 8) break;
+      if (found.length >= 6) break;
     }
-    if (found.length >= 8) break;
+    if (found.length >= 6) break;
   }
   return found;
 }
@@ -468,7 +483,30 @@ app.get('/api/streams', async (req, res) => {
   const siteStreams = sitesRes.status === 'fulfilled' ? sitesRes.value : [];
   const m3uStreams = m3uRes.status === 'fulfilled' ? m3uRes.value : [];
 
-  const all = [...rockyData.streams, ...siteStreams, ...m3uStreams];
+  // Filter out streams that explicitly belong to a DIFFERENT match when home/away are known
+  const hasMatchContext = Boolean(qHome || away);
+  const matchFiltered = [...rockyData.streams, ...siteStreams].filter(s => {
+    if (!s || !s.url) return false;
+    const label = String(s.name || '');
+    const hitHome = qHome && teamMatches(label, qHome);
+    const hitAway = away && teamMatches(label, away);
+    if (hitHome || hitAway) return true;
+    // If the label looks like another match ("Team A - Team B" or "Team A vs Team B") without our teams, drop it
+    if (hasMatchContext && /(\s+-\s+|\s+vs\s+|\s+ضد\s+)/i.test(label)) return false;
+    return true;
+  });
+
+  // For M3U fallback, only include channels matching the team or clean sports channels (never unrelated match labels)
+  const cleanM3u = m3uStreams.filter(s => {
+    if (!s || !s.url) return false;
+    const label = String(s.name || '');
+    if (/(\s+-\s+|\s+vs\s+|\s+ضد\s+)/i.test(label) && !teamMatches(label, qHome) && !teamMatches(label, away)) {
+      return false;
+    }
+    return true;
+  });
+
+  const all = [...matchFiltered, ...cleanM3u];
 
   // Deduplicate by URL and rank by stability score & latency
   const uniqueMap = new Map();
