@@ -162,9 +162,19 @@
       <div id="scanStatus" class="muted" style="margin-bottom:10px;min-height:16px;"></div>
       <div class="card" style="padding:10px;margin-bottom:12px;">
         <div class="muted" style="margin-bottom:6px;">تشغيل رابط قناة مباشر (m3u8) أو رابط قائمة قنوات (m3u / raw gist):</div>
-        <div style="display:flex;gap:8px;">
+        <div style="display:flex;gap:8px;margin-bottom:8px;">
           <input id="customStreamUrl" class="input" placeholder="الصق رابط قناة (.m3u8) أو قائمة (.m3u / raw)" />
           <button class="btn btn-primary btn-sm" onclick="playCustomStream()">تشغيل</button>
+        </div>
+        <div class="muted" style="margin-bottom:6px;">مصادر وقوائم مدمجة جاهزة (تُفلتر وتُفحص تلقائياً):</div>
+        <div style="display:flex;flex-wrap:wrap;gap:6px;">
+          <button class="chip" onclick="loadBuiltInSource('https://gist.githubusercontent.com/appl4e/7b74fcaa947e663ffbcf6062f916cd67/raw/eeae7aaecd625f3b8055bae683eb789babd43162/apples-bdix-iptv-m3u-pl.m3u', 'appl4e BDIX')">appl4e BDIX</button>
+          <button class="chip" onclick="loadBuiltInSource('https://shovo127.github.io/IPTV-By-Shovo/index.m3u', 'IPTV-By-Shovo')">IPTV-By-Shovo</button>
+          <button class="chip" onclick="loadBuiltInSource('https://iptv-org.github.io/iptv/categories/sports.m3u', 'IPTV-Org Sports')">IPTV-Org Sports</button>
+          <button class="chip" onclick="loadBuiltInSource('https://raw.githubusercontent.com/maximmur/iptvlist/cur/sport.m3u8', 'maximmur Sports')">maximmur Sports</button>
+          <button class="chip" onclick="loadBuiltInSource('https://gist.githubusercontent.com/proyecto/d48fd6ba38d0543b260840068a7fbbe1/raw', 'M3U8 Sports Gist')">M3U8 Sports Gist</button>
+          <button class="chip" onclick="loadBuiltInSource('https://iptv-org.github.io/iptv/index.m3u', 'IPTV-Org Index')">IPTV-Org Index</button>
+          <button class="chip" onclick="loadAllBuiltInSources()">⚡ تحميل وفحص الكل</button>
         </div>
       </div>
       <div class="card">
@@ -553,19 +563,39 @@
       frame.src = '';
 
       const isHls = s.type === 'hls' || /\.m3u8(\?|$)/i.test(s.url);
+      let failTimer = null;
+      const scheduleAutoFailover = () => {
+        if (failTimer) clearTimeout(failTimer);
+        failTimer = setTimeout(() => {
+          if (state.activeServerIdx === idx && state.servers.length > 1 && video.readyState < 2) {
+            switchToNextBest();
+          }
+        }, 7000);
+      };
+
       if (isHls) {
         frame.classList.add('hidden');
         video.classList.remove('hidden');
+        scheduleAutoFailover();
+        video.onplaying = () => { if (failTimer) clearTimeout(failTimer); };
         if (window.Hls && Hls.isSupported()) {
           hls = new Hls();
           hls.loadSource(s.url);
           hls.attachMedia(video);
           hls.on(Hls.Events.MANIFEST_PARSED, () => video.play().catch(()=>{}));
-          hls.on(Hls.Events.ERROR, (_, data) => { if (data.fatal && state.servers.length > 1) switchToNextBest(); });
+          hls.on(Hls.Events.ERROR, (_, data) => {
+            if (data && data.fatal && state.servers.length > 1) {
+              if (failTimer) clearTimeout(failTimer);
+              switchToNextBest();
+            }
+          });
         } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
           video.src = s.url; video.play().catch(()=>{});
         }
-        video.onerror = () => { if (state.servers.length > 1) switchToNextBest(); };
+        video.onerror = () => {
+          if (failTimer) clearTimeout(failTimer);
+          if (state.servers.length > 1) switchToNextBest();
+        };
       } else {
         video.classList.add('hidden');
         frame.classList.remove('hidden');
@@ -757,6 +787,76 @@
     async function scanNextWorkingChannel() {
       const startAfter = state.activeServerIdx >= 0 ? state.activeServerIdx + 1 : 0;
       await scanFromIndex(startAfter, false);
+    }
+
+    const BUILT_IN_PLAYLISTS = [
+      { name: 'appl4e BDIX', url: 'https://gist.githubusercontent.com/appl4e/7b74fcaa947e663ffbcf6062f916cd67/raw/eeae7aaecd625f3b8055bae683eb789babd43162/apples-bdix-iptv-m3u-pl.m3u' },
+      { name: 'IPTV-By-Shovo', url: 'https://shovo127.github.io/IPTV-By-Shovo/index.m3u' },
+      { name: 'IPTV-Org Sports', url: 'https://iptv-org.github.io/iptv/categories/sports.m3u' },
+      { name: 'maximmur Sports', url: 'https://raw.githubusercontent.com/maximmur/iptvlist/cur/sport.m3u8' },
+      { name: 'M3U8 Sports Gist', url: 'https://gist.githubusercontent.com/proyecto/d48fd6ba38d0543b260840068a7fbbe1/raw' },
+      { name: 'IPTV-Org Index', url: 'https://iptv-org.github.io/iptv/index.m3u' }
+    ];
+
+    async function loadBuiltInSource(url, label, autoScan = true) {
+      cancelActiveScan();
+      const inp = document.getElementById('customStreamUrl');
+      if (inp) inp.value = url;
+      toast(`جاري تحميل مصدر ${label}...`);
+      try {
+        const r = await fetch(url);
+        if (r.ok) {
+          const txt = await r.text();
+          const parsed = parseM3uText(txt, label);
+          if (parsed.length > 0) {
+            state.servers = parsed;
+            state.activeServerIdx = -1;
+            document.getElementById('serverCount').textContent = `${state.servers.length} سيرفر`;
+            renderServers();
+            if (autoScan) {
+              toast(`تم تحميل ${parsed.length} قناة من ${label} — جاري الفحص...`);
+              await scanFromIndex(0, true);
+            }
+            return;
+          }
+        }
+      } catch {}
+      toast(`تعذر جلب ${label} مباشرة، جرب مصدراً آخر أو افحص السيرفرات الحالية.`);
+    }
+
+    async function loadAllBuiltInSources() {
+      cancelActiveScan();
+      toast('جاري تجميع القنوات من كل المصادر المدمجة...');
+      const combined = [];
+      await Promise.allSettled(BUILT_IN_PLAYLISTS.map(async src => {
+        try {
+          const r = await fetch(src.url);
+          if (!r.ok) return;
+          const txt = await r.text();
+          const items = parseM3uText(txt, src.name);
+          combined.push(...items);
+        } catch {}
+      }));
+
+      // Prioritize sports-related channels first in the combined pool
+      combined.sort((a, b) => {
+        const sportRe = /(sport|bein|tnt|football|soccer|match|espn|abu dhabi|arena|sky)/i;
+        const aScore = sportRe.test(a.name) ? 0 : 1;
+        const bScore = sportRe.test(b.name) ? 0 : 1;
+        return aScore - bScore;
+      });
+
+      const capped = combined.slice(0, 160);
+      if (!capped.length) {
+        toast('تعذر تجميع القنوات حالياً');
+        return;
+      }
+      state.servers = capped;
+      state.activeServerIdx = -1;
+      document.getElementById('serverCount').textContent = `${state.servers.length} سيرفر`;
+      renderServers();
+      toast(`تم تجميع ${capped.length} قناة — جاري البحث عن أول قناة شغالة...`);
+      await scanFromIndex(0, true);
     }
 
     async function playCustomStream() {
