@@ -525,8 +525,11 @@
         state.servers = d.streams || [];
         document.getElementById('serverCount').textContent = `${state.servers.length} سيرفر`;
         renderServers();
-        if (state.servers.length > 0) {
-          playServer(0);
+        const playableIdx = state.servers.findIndex(s =>
+          s.type === 'hls' || /\.(m3u8|mp4|webm|m4v)(\?|$)/i.test(s.url)
+        );
+        if (playableIdx >= 0) {
+          playServer(playableIdx);
         } else {
           document.getElementById('playerPlaceholder').textContent = 'لم يتم العثور على بث مباشر شغال حالياً (تأكد أن المباراة بدأت أو حدّث روابط المواقع من تبويب «المواقع»).';
         }
@@ -596,10 +599,28 @@
           if (failTimer) clearTimeout(failTimer);
           if (state.servers.length > 1) switchToNextBest();
         };
+      } else if (/\.(mp4|webm|m4v)(\?|$)/i.test(s.url)) {
+        frame.classList.add('hidden');
+        video.classList.remove('hidden');
+        scheduleAutoFailover();
+        video.onplaying = () => { if (failTimer) clearTimeout(failTimer); };
+        video.src = s.url;
+        video.play().catch(()=>{});
+        video.onerror = () => {
+          if (failTimer) clearTimeout(failTimer);
+          if (state.servers.length > 1) switchToNextBest();
+        };
       } else {
+        // Never open third-party websites/ads inside the video box
+        if (hls) { hls.destroy(); hls = null; }
         video.classList.add('hidden');
-        frame.classList.remove('hidden');
-        frame.src = s.url;
+        frame.classList.add('hidden');
+        frame.src = '';
+        ph.classList.remove('hidden');
+        ph.textContent = 'تم حجب فتح صفحات المواقع أو الإعلانات داخل صندوق الفيديو — جاري البحث عن رابط فيديو مباشر (.m3u8)...';
+        if (state.servers.length > 1) {
+          setTimeout(() => switchToNextBest(), 400);
+        }
       }
       toast(`تم تشغيل: ${s.name}`);
     }
