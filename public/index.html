@@ -154,10 +154,12 @@
           اضغط على أي مباراة للبحث التلقائي عن أفضل سيرفر بث مباشر
         </div>
       </div>
-      <div style="display:flex;gap:8px;margin-bottom:10px;">
-        <button class="btn btn-primary btn-sm" style="flex:1;" onclick="switchToNextBest()">التبديل للسيرفر التالي الأفضل</button>
+      <div style="display:flex;gap:8px;margin-bottom:8px;">
+        <button id="scanNextBtn" class="btn btn-primary btn-sm" style="flex:1;" onclick="scanNextWorkingChannel()">🔍 فحص وتشغيل التالية الشغالة</button>
+        <button class="btn btn-secondary btn-sm" onclick="switchToNextBest()">السيرفر التالي</button>
         <button class="btn btn-secondary btn-sm" onclick="retryDiscovery()">إعادة البحث</button>
       </div>
+      <div id="scanStatus" class="muted" style="margin-bottom:10px;min-height:16px;"></div>
       <div class="card" style="padding:10px;margin-bottom:12px;">
         <div class="muted" style="margin-bottom:6px;">تشغيل رابط قناة مباشر (m3u8) أو رابط قائمة قنوات (m3u / raw gist):</div>
         <div style="display:flex;gap:8px;">
@@ -572,6 +574,21 @@
       toast(`تم تشغيل: ${s.name}`);
     }
 
+    let scanToken = 0;
+    let isScanning = false;
+
+    function setScanStatus(msg) {
+      const el = document.getElementById('scanStatus');
+      if (el) el.textContent = msg || '';
+    }
+
+    function cancelActiveScan() {
+      scanToken += 1;
+      isScanning = false;
+      const btn = document.getElementById('scanNextBtn');
+      if (btn) btn.textContent = '🔍 فحص وتشغيل التالية الشغالة';
+    }
+
     function parseM3uText(text, sourceTitle = 'قائمة M3U') {
       const lines = String(text || '').split(/\r?\n/).map(l => l.trim()).filter(Boolean);
       const channels = [];
@@ -595,10 +612,155 @@
           pendingName = '';
         }
       }
-      return channels.slice(0, 80);
+      return channels.slice(0, 120);
+    }
+
+    function probeChannelPlayable(channel, token, timeoutMs = 4500) {
+      return new Promise((resolve) => {
+        if (token !== scanToken) return resolve(false);
+        const isHls = channel.type === 'hls' || /\.m3u8(\?|$)/i.test(channel.url);
+        const isRawTs = /\.ts(\?|$)/i.test(channel.url) && !isHls;
+
+        // Avoid getting stuck on non-HTTPS or raw .ts inside browser video player during auto-scan
+        if (isRawTs || (window.location.protocol === 'https:' && /^http:\/\//i.test(channel.url) && isHls)) {
+          return resolve(false);
+        }
+
+        if (!isHls) {
+          // For direct mp4/playable media vs embed pages: test quick fetch/head when possible
+          if (/\.(mp4|webm|m4v)(\?|$)/i.test(channel.url)) {
+            const probeVid = document.createElement('video');
+            probeVid.muted = true;
+            probeVid.playsInline = true;
+            let settled = false;
+            const finish = (ok) => {
+              if (settled) return;
+              settled = true;
+              clearTimeout(timer);
+              probeVid.removeAttribute('src');
+              probeVid.load();
+              resolve(ok);
+            };
+            const timer = setTimeout(() => finish(false), timeoutMs);
+            probeVid.onloadeddata = () => finish(true);
+            probeVid.oncanplay = () => finish(true);
+            probeVid.onerror = () => finish(false);
+            probeVid.src = channel.url;
+            probeVid.load();
+            return;
+          }
+          return resolve(false);
+        }
+
+        if (window.Hls && Hls.isSupported()) {
+          const probeVid = document.createElement('video');
+          probeVid.muted = true;
+          probeVid.playsInline = true;
+          const pHls = new Hls({
+            enableWorker: false,
+            manifestLoadingTimeOut: 3200,
+            levelLoadingTimeOut: 3200,
+            fragLoadingTimeOut: 3500
+          });
+          let settled = false;
+          const finish = (ok) => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
+            try { pHls.destroy(); } catch {}
+            probeVid.removeAttribute('src');
+            probeVid.load();
+            resolve(ok);
+          };
+          const timer = setTimeout(() => finish(false), timeoutMs);
+          pHls.on(Hls.Events.MANIFEST_PARSED, () => finish(true));
+          pHls.on(Hls.Events.FRAG_LOADED, () => finish(true));
+          pHls.on(Hls.Events.ERROR, (_, data) => {
+            if (data && data.fatal) finish(false);
+          });
+          pHls.attachMedia(probeVid);
+          pHls.loadSource(channel.url);
+        } else if (probeVidSupportedNative(channel.url)) {
+          const probeVid = document.createElement('video');
+          probeVid.muted = true;
+          probeVid.playsInline = true;
+          let settled = false;
+          const finish = (ok) => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
+            probeVid.removeAttribute('src');
+            probeVid.load();
+            resolve(ok);
+          };
+          const timer = setTimeout(() => finish(false), timeoutMs);
+          probeVid.onloadedmetadata = () => finish(true);
+          probeVid.oncanplay = () => finish(true);
+          probeVid.onerror = () => finish(false);
+          probeVid.src = channel.url;
+          probeVid.load();
+        } else {
+          resolve(false);
+        }
+      });
+    }
+
+    function probeVidSupportedNative(url) {
+      const v = document.createElement('video');
+      return Boolean(v.canPlayType && v.canPlayType('application/vnd.apple.mpegurl'));
+    }
+
+    async function scanFromIndex(startIdx = 0, autoOpenFirst = true) {
+      if (!state.servers.length) {
+        toast('لا توجد قنوات أو سيرفرات لفحصها');
+        return;
+      }
+      if (isScanning) {
+        cancelActiveScan();
+        setScanStatus('تم إيقاف الفحص.');
+        toast('تم إيقاف الفحص');
+        return;
+      }
+
+      const myToken = ++scanToken;
+      isScanning = true;
+      const btn = document.getElementById('scanNextBtn');
+      if (btn) btn.textContent = '⏹ إيقاف الفحص';
+
+      const total = state.servers.length;
+      for (let i = Math.max(0, startIdx); i < total; i++) {
+        if (myToken !== scanToken) return;
+        const ch = state.servers[i];
+        setScanStatus(`جاري فحص القناة ${i + 1} من ${total}: ${ch.name}...`);
+        const ok = await probeChannelPlayable(ch, myToken);
+        if (myToken !== scanToken) return;
+
+        if (ok) {
+          ch.status = 'شغالة ✓';
+          isScanning = false;
+          if (btn) btn.textContent = '🔍 فحص وتشغيل التالية الشغالة';
+          setScanStatus(`تم العثور على قناة شغالة (${i + 1}/${total}) — اضغط الزر مرة أخرى للانتقال للشغالة التالية.`);
+          playServer(i);
+          return;
+        } else {
+          ch.status = 'غير متاحة / متوقفة';
+        }
+      }
+
+      isScanning = false;
+      if (btn) btn.textContent = '🔍 فحص وتشغيل التالية الشغالة';
+      renderServers();
+      setScanStatus('انتهى الفحص ولم يتم العثور على قناة بث مباشر إضافية متوافقة في القائمة.');
+      if (!autoOpenFirst) toast('لا توجد قناة شغالة أخرى بعد هذه القناة');
+    }
+
+    async function scanNextWorkingChannel() {
+      const startAfter = state.activeServerIdx >= 0 ? state.activeServerIdx + 1 : 0;
+      await scanFromIndex(startAfter, false);
     }
 
     async function playCustomStream() {
+      cancelActiveScan();
       const inp = document.getElementById('customStreamUrl');
       const rawUrl = (inp.value || '').trim();
       if (!rawUrl) {
@@ -614,7 +776,7 @@
       }
 
       const looksLikePlaylist =
-        /\.m3u(\?|$)/i.test(cleanUrl) && !/\.m3u8(\?|$)/i.test(cleanUrl) ||
+        (/\.m3u(\?|$)/i.test(cleanUrl) && !/\.m3u8(\?|$)/i.test(cleanUrl)) ||
         /gist\.githubusercontent\.com/i.test(cleanUrl) ||
         /type=m3u\b/i.test(cleanUrl);
 
@@ -627,11 +789,12 @@
             if (txt.includes('#EXTM3U') || txt.includes('#EXTINF')) {
               const parsed = parseM3uText(txt, 'M3U');
               if (parsed.length > 0) {
-                state.servers = [...parsed, ...state.servers];
+                state.servers = parsed;
+                state.activeServerIdx = -1;
                 document.getElementById('serverCount').textContent = `${state.servers.length} سيرفر`;
                 renderServers();
-                playServer(0);
-                toast(`تم تحميل ${parsed.length} قناة من القائمة`);
+                toast(`تم تحميل ${parsed.length} قناة — جاري البحث عن أول قناة شغالة...`);
+                await scanFromIndex(0, true);
                 return;
               }
             }
